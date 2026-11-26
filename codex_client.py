@@ -62,7 +62,9 @@ class CodexClient:
         self.process = subprocess.Popen(
             [*cli_command(), 'app-server', '--listen', 'stdio://',
              '-c', 'model_provider="openai"', '-c', 'web_search="disabled"',
-             '-c', 'project_doc_max_bytes=0', '--disable', 'shell_tool',
+             '-c', 'project_doc_max_bytes=0', '-c', 'memories.use_memories=false',
+             '-c', 'memories.generate_memories=false', '--disable', 'memories',
+             '--disable', 'skill_search', '--enable', 'omit_skill_descriptions', '--disable', 'shell_tool',
              '--disable', 'plugins', '--disable', 'apps', '--disable', 'hooks',
              '--enable', 'skip_host_skill_discovery'],
             cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -82,9 +84,12 @@ class CodexClient:
         if config.get('web_search') != 'disabled':
             raise CodexError('Веб-поиск включён в эффективной конфигурации Codex. Прогон остановлен.')
         features = config.get('features', {})
-        for name in ('shell_tool', 'plugins', 'apps', 'hooks'):
+        for name in ('shell_tool', 'plugins', 'apps', 'hooks', 'memories', 'skill_search'):
             if features.get(name) is not False:
                 raise CodexError(f'Codex не подтвердил отключение {name}. Прогон остановлен.')
+        for name in ('skip_host_skill_discovery', 'omit_skill_descriptions'):
+            if features.get(name) is not True:
+                raise CodexError(f'Codex не подтвердил настройку {name}. Прогон остановлен.')
         self.mcp_servers = {name: {'enabled': False} for name in config.get('mcp_servers', {})}
         return self
 
@@ -145,10 +150,13 @@ class CodexClient:
             'approvalPolicy': 'never', 'sandbox': 'read-only', 'ephemeral': True,
             'environments': [], 'dynamicTools': [],
             'baseInstructions': 'Answer the user directly using your own knowledge.',
+            'developerInstructions': '',
             'config': {'web_search': 'disabled', 'mcp_servers': self.mcp_servers},
         })
         if thread['model'] != model:
             raise CodexError(f"Запрошена {model}, Codex выбрал {thread['model']}.")
+        if thread.get('instructionSources'):
+            raise CodexError('Codex загрузил файлы инструкций. Прогон остановлен.')
         thread_id = thread['thread']['id']
         answers = []
         completed = None
