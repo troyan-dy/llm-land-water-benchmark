@@ -36,6 +36,8 @@ python bench.py run --model gpt-6.2-sol:low --model gpt-6.2-astra:low --step 10 
 
 Чтобы пересоздать эталон, выполни `python bench.py reference data/land-water-2deg.csv`. Точка получает метку `Land`, если попадает в полигон суши и лежит за пределами полигонов озёр и водохранилищ Natural Earth. Остальные точки получают метку `Water`.
 
+Исходные слои Natural Earth находятся в общественном достоянии. [Условия использования Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)
+
 Каждая серия делает отдельный запрос на точку. Ключ `--full` включает всю сетку. Можно увеличивать `--limit` в том же каталоге. При продолжении используй те же `--step` и `--seed`.
 
 ```powershell
