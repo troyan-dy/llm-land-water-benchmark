@@ -20,6 +20,10 @@ class UsageLimitExceeded(CodexError):
     pass
 
 
+class CodexTimeout(CodexError):
+    pass
+
+
 def cli_command():
     if os.name == 'nt':
         npm_shim = shutil.which('codex.cmd')
@@ -110,11 +114,11 @@ class CodexClient:
         self.process.stdin.write(json.dumps(message) + '\n')
         self.process.stdin.flush()
 
-    def receive(self, deadline):
+    def receive(self, deadline, stage):
         try:
             message = self.messages.get(timeout=max(0, deadline - time.monotonic()))
         except queue.Empty:
-            raise CodexError('Истекло время ожидания ответа Codex.') from None
+            raise CodexTimeout(f'{stage}: истекло время ожидания ответа Codex.') from None
         if message is None:
             raise CodexError('Codex App Server закрыл соединение. Проверь версию и запуск codex app-server.')
         if 'method' in message and 'id' in message:
@@ -126,7 +130,7 @@ class CodexClient:
         self.send({'id': self.request_id, 'method': method, 'params': params})
         deadline = time.monotonic() + self.timeout
         while True:
-            message = self.receive(deadline)
+            message = self.receive(deadline, method)
             if message.get('id') == self.request_id:
                 if 'error' in message:
                     raise CodexError(f"{method}: {message['error']['message']}")
@@ -185,7 +189,7 @@ class CodexClient:
         }, handle)
         deadline = started + self.timeout
         while completed is None:
-            handle(self.receive(deadline))
+            handle(self.receive(deadline, 'turn/completed'))
         if completed['status'] != 'completed':
             error = completed.get('error') or {}
             kind = error.get('codexErrorInfo')

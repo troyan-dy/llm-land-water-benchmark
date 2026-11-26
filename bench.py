@@ -10,7 +10,7 @@ from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from codex_client import CodexClient, CodexError, UsageLimitExceeded
+from codex_client import CodexClient, CodexError, CodexTimeout, UsageLimitExceeded
 from geography import STEPS, Point, grid, write_reference
 from report import export
 
@@ -143,7 +143,9 @@ def collect(db, clients, pending):
                 try:
                     answer = future.result()
                 except (CodexError, OSError) as error:
-                    if failure is None or isinstance(failure, UsageLimitExceeded):
+                    if failure is None or isinstance(failure, CodexTimeout):
+                        failure = error
+                    elif not isinstance(error, (CodexTimeout, UsageLimitExceeded)):
                         failure = error
                     continue
                 with db:
@@ -189,11 +191,19 @@ def run(args):
             print(f'Отчёт: {(args.out / "index.html").resolve()}', flush=True)
 
 
-def wait_for_quota(args):
+def run_with_recovery(args):
+    timeouts = 0
     while True:
         try:
             run(args)
             return
+        except CodexTimeout as error:
+            if timeouts == 3:
+                raise
+            delay = 5 * (2 ** timeouts)
+            timeouts += 1
+            print(f'{error} Повтор через {delay} с с сохранённой позиции.', flush=True)
+            time.sleep(delay)
         except UsageLimitExceeded:
             if not args.wait_for_quota:
                 raise
@@ -218,7 +228,7 @@ def main():
     args = parse_args()
     try:
         if args.command == 'run':
-            wait_for_quota(args)
+            run_with_recovery(args)
         elif args.command == 'reference':
             write_reference(args.out, args.step)
         elif args.command == 'models':
