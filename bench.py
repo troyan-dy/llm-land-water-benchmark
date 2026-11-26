@@ -1,0 +1,216 @@
+"""Land-or-water benchmark through the local Codex CLI."""
+
+import argparse
+import sqlite3
+import subprocess
+import sys
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import ExitStack, closing
+from pathlib import Path
+
+from codex_client import CodexClient, CodexError
+from geography import STEPS, Point, grid, write_reference
+from report import export
+
+
+SCHEMA = '''
+CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), step INTEGER, seed INTEGER);
+CREATE TABLE IF NOT EXISTS points (
+    point_id INTEGER PRIMARY KEY, col INTEGER, row INTEGER, lat REAL, lon REAL, expected TEXT
+);
+CREATE TABLE IF NOT EXISTS series (model TEXT, effort TEXT, PRIMARY KEY (model, effort));
+CREATE TABLE IF NOT EXISTS answers (
+    model TEXT, effort TEXT, point_id INTEGER, predicted TEXT, raw TEXT, latency_ms INTEGER, cli_version TEXT,
+    PRIMARY KEY (model, effort, point_id),
+    FOREIGN KEY (model, effort) REFERENCES series (model, effort),
+    FOREIGN KEY (point_id) REFERENCES points (point_id)
+);
+'''
+
+
+def positive(value):
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError('ожидается целое число больше нуля')
+    return number
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description='Суша или вода? Бенчмарк моделей через подписку ChatGPT.')
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('models', help='модели и настройки reasoning effort в каталоге Codex')
+    reference = commands.add_parser('reference', help='выгрузить координаты и эталонные ответы без запросов к модели')
+    reference.add_argument('out', type=Path, help='путь к CSV')
+    reference.add_argument('--step', type=int, choices=STEPS, default=2, help='шаг сетки в градусах')
+    run = commands.add_parser('run', help='начать или продолжить прогон')
+    run.add_argument('--model', action='append', metavar='MODEL[:EFFORT]', help='можно указать несколько раз')
+    run.add_argument('--step', type=int, choices=STEPS, default=30, help='шаг сетки в градусах, по умолчанию 30')
+    run.add_argument('--seed', type=int, default=0, help='порядок точек, по умолчанию 0')
+    sizes = run.add_mutually_exclusive_group()
+    sizes.add_argument('--limit', type=positive, default=12, help='целевое число точек на серию, по умолчанию 12')
+    sizes.add_argument('--full', action='store_true', help='проверить всю сетку')
+    run.add_argument('--timeout', type=positive, default=180, help='тайм-аут запроса в секундах')
+    run.add_argument('--workers', type=positive, default=1, help='сколько независимых запросов выполнять одновременно')
+    run.add_argument('--out', type=Path, default=Path('results/smoke'), help='каталог прогона')
+    report = commands.add_parser('report', help='пересобрать HTML и CSV из сохранённого прогона')
+    report.add_argument('out', type=Path, help='каталог прогона')
+    return parser.parse_args()
+
+
+def select_models(catalog, requested):
+    if not requested:
+        requested = [model['model'] for model in catalog.values() if model['isDefault']]
+    if not requested:
+        raise ValueError('В каталоге нет модели по умолчанию. Укажи --model.')
+    selected = {}
+    for spec in requested:
+        model, _, effort = spec.partition(':')
+        if model not in catalog:
+            raise ValueError(f'{model} отсутствует в каталоге. Посмотри python bench.py models.')
+        entry = catalog[model]
+        supported = [option['reasoningEffort'] for option in entry['supportedReasoningEfforts']]
+        effort = effort or entry['defaultReasoningEffort']
+        if effort not in supported:
+            raise ValueError(f'{model} поддерживает effort: {", ".join(supported)}.')
+        selected[model, effort] = None
+    return list(selected)
+
+
+def connect(path):
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    db.execute('PRAGMA foreign_keys = ON')
+    return db
+
+
+def prepare(db, step, seed):
+    db.executescript(SCHEMA)
+    settings = db.execute('SELECT step, seed FROM settings').fetchone()
+    if settings:
+        if tuple(settings) != (step, seed):
+            raise ValueError(f'У прогона уже сохранены --step {settings["step"]} и --seed {settings["seed"]}.')
+        return
+    points = grid(step, seed)
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        settings = db.execute('SELECT step, seed FROM settings').fetchone()
+        if settings:
+            if tuple(settings) != (step, seed):
+                raise ValueError('Параметры сетки отличаются от параметров начатого прогона.')
+            return
+        db.execute('INSERT INTO settings VALUES (1, ?, ?)', (step, seed))
+        db.executemany('INSERT INTO points VALUES (?, ?, ?, ?, ?, ?)',
+                       ((i, p.col, p.row, p.lat, p.lon, p.expected) for i, p in enumerate(points, 1)))
+
+
+def pending_points(db, series, target):
+    with db:
+        db.executemany('INSERT OR IGNORE INTO series VALUES (?, ?)', series)
+    pending = []
+    for model, effort in series:
+        missing = db.execute('''
+            SELECT point_id, col, row, lat, lon, expected FROM points WHERE point_id <= ? AND point_id NOT IN (
+                SELECT point_id FROM answers WHERE model = ? AND effort = ?
+            ) ORDER BY point_id
+        ''', (target, model, effort))
+        pending.extend((point_id, model, effort, Point(*coordinates)) for point_id, *coordinates in missing)
+    return sorted(pending, key=lambda item: item[:3])
+
+
+def classify(client, job):
+    point_id, model, effort, point = job
+    raw, latency_ms = client.classify(model, effort, point.prompt())
+    label = raw.strip()
+    predicted = label if label in ('Land', 'Water') else None
+    return model, effort, point_id, predicted, raw, latency_ms, client.version
+
+
+def collect(db, clients, pending):
+    jobs = iter(pending)
+    completed = 0
+    failure = None
+    with ThreadPoolExecutor(max_workers=len(clients)) as pool:
+        active = {pool.submit(classify, client, job): client for client, job in zip(clients, jobs)}
+        while active:
+            done, _ = wait(active, return_when=FIRST_COMPLETED)
+            available = []
+            for future in done:
+                available.append(active.pop(future))
+                try:
+                    answer = future.result()
+                except (CodexError, OSError) as error:
+                    failure = failure or error
+                    continue
+                with db:
+                    db.execute('INSERT INTO answers VALUES (?, ?, ?, ?, ?, ?, ?)', answer)
+                completed += 1
+                model, effort, _, predicted, *_ = answer
+                if completed == 1 or completed % 10 == 0 or completed == len(pending):
+                    print(f'{completed}/{len(pending)} · {model}:{effort} · {predicted or "ошибка формата"}', flush=True)
+            if failure is None:
+                active.update((pool.submit(classify, client, job), client) for client, job in zip(available, jobs))
+    if failure is not None:
+        raise failure
+
+
+def run(args):
+    total = (180 // args.step) * (360 // args.step)
+    if not args.full and args.limit > total:
+        raise ValueError(f'В сетке {total} точек, уменьши --limit или шаг сетки.')
+    with ExitStack() as resources:
+        client = resources.enter_context(CodexClient(args.timeout))
+        series = select_models(client.models(), args.model)
+        args.out.mkdir(parents=True, exist_ok=True)
+        lock = resources.enter_context(closing(sqlite3.connect(args.out / 'runner.lock.sqlite3', timeout=0)))
+        try:
+            lock.execute('BEGIN EXCLUSIVE')
+        except sqlite3.OperationalError as error:
+            if str(error) == 'database is locked':
+                raise ValueError(f'Другой процесс уже пишет в {args.out}.') from None
+            raise
+        db = resources.enter_context(closing(connect(args.out / 'run.sqlite3')))
+        prepare(db, args.step, args.seed)
+        target = total if args.full else args.limit
+        pending = pending_points(db, series, target)
+        print(f'{len(pending)} новых запросов · {target} точек на серию', flush=True)
+        try:
+            if pending:
+                clients = [client]
+                for _ in range(min(args.workers, len(pending)) - 1):
+                    clients.append(resources.enter_context(CodexClient(args.timeout)))
+                collect(db, clients, pending)
+        finally:
+            export(db, args.out)
+            print(f'Отчёт: {(args.out / "index.html").resolve()}', flush=True)
+
+
+def main():
+    args = parse_args()
+    try:
+        if args.command == 'run':
+            run(args)
+        elif args.command == 'reference':
+            write_reference(args.out, args.step)
+        elif args.command == 'models':
+            with CodexClient(60) as client:
+                for model in client.models().values():
+                    efforts = ', '.join(option['reasoningEffort'] for option in model['supportedReasoningEfforts'])
+                    default = ' · модель по умолчанию' if model['isDefault'] else ''
+                    print(f"{model['model']} · {efforts} · effort по умолчанию {model['defaultReasoningEffort']}{default}")
+        else:
+            path = args.out / 'run.sqlite3'
+            if not path.is_file():
+                raise ValueError(f'Файл прогона не найден: {path}')
+            with closing(connect(path)) as db:
+                export(db, args.out)
+    except KeyboardInterrupt:
+        print('Прогон остановлен. Чтобы продолжить, повтори команду.', file=sys.stderr)
+        return 130
+    except (CodexError, OSError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
