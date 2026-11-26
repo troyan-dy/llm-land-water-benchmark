@@ -33,31 +33,31 @@ CREATE TABLE IF NOT EXISTS answers (
 def positive(value):
     number = int(value)
     if number < 1:
-        raise argparse.ArgumentTypeError('ожидается целое число больше нуля')
+        raise argparse.ArgumentTypeError('expected a positive integer')
     return number
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description='Суша или вода? Бенчмарк моделей через подписку ChatGPT.')
+    parser = argparse.ArgumentParser(description='Land or water? Benchmark models through a ChatGPT subscription.')
     commands = parser.add_subparsers(dest='command', required=True)
-    commands.add_parser('models', help='модели и настройки reasoning effort в каталоге Codex')
-    reference = commands.add_parser('reference', help='выгрузить координаты и эталонные ответы без запросов к модели')
-    reference.add_argument('out', type=Path, help='путь к CSV')
-    reference.add_argument('--step', type=int, choices=STEPS, default=2, help='шаг сетки в градусах')
-    run = commands.add_parser('run', help='начать или продолжить прогон')
-    run.add_argument('--model', action='append', metavar='MODEL[:EFFORT]', help='можно указать несколько раз')
-    run.add_argument('--step', type=int, choices=STEPS, default=30, help='шаг сетки в градусах, по умолчанию 30')
-    run.add_argument('--seed', type=int, default=0, help='порядок точек, по умолчанию 0')
+    commands.add_parser('models', help='list models and reasoning effort options in the Codex catalog')
+    reference = commands.add_parser('reference', help='export coordinates and reference labels without calling a model')
+    reference.add_argument('out', type=Path, help='output CSV path')
+    reference.add_argument('--step', type=int, choices=STEPS, default=2, help='grid spacing in degrees')
+    run = commands.add_parser('run', help='start or resume a benchmark run')
+    run.add_argument('--model', action='append', metavar='MODEL[:EFFORT]', help='repeat to compare models or reasoning efforts')
+    run.add_argument('--step', type=int, choices=STEPS, default=30, help='grid spacing in degrees (default: 30)')
+    run.add_argument('--seed', type=int, default=0, help='seed for the point order (default: 0)')
     sizes = run.add_mutually_exclusive_group()
-    sizes.add_argument('--limit', type=positive, default=12, help='целевое число точек на серию, по умолчанию 12')
-    sizes.add_argument('--full', action='store_true', help='проверить всю сетку')
-    run.add_argument('--timeout', type=positive, default=180, help='тайм-аут запроса в секундах')
-    run.add_argument('--workers', type=positive, default=1, help='сколько независимых запросов выполнять одновременно')
-    run.add_argument('--wait-for-quota', action='store_true', help='продолжить после сброса исчерпанного лимита Codex')
-    run.add_argument('--out', type=Path, default=Path('results/smoke'), help='каталог прогона')
-    report = commands.add_parser('report', help='пересобрать HTML и CSV из сохранённого прогона')
-    report.add_argument('out', type=Path, help='каталог прогона')
-    report.add_argument('--dest', type=Path, help='отдельный каталог для снимка текущих результатов')
+    sizes.add_argument('--limit', type=positive, default=12, help='target points per series (default: 12)')
+    sizes.add_argument('--full', action='store_true', help='test the full grid')
+    run.add_argument('--timeout', type=positive, default=180, help='request timeout in seconds')
+    run.add_argument('--workers', type=positive, default=1, help='number of independent requests to run concurrently')
+    run.add_argument('--wait-for-quota', action='store_true', help='resume after the Codex usage limit resets')
+    run.add_argument('--out', type=Path, default=Path('results/smoke'), help='run directory')
+    report = commands.add_parser('report', help='rebuild HTML and CSV from a saved run')
+    report.add_argument('out', type=Path, help='run directory')
+    report.add_argument('--dest', type=Path, help='separate output directory for a snapshot')
     return parser.parse_args()
 
 
@@ -65,17 +65,17 @@ def select_models(catalog, requested):
     if not requested:
         requested = [model['model'] for model in catalog.values() if model['isDefault']]
     if not requested:
-        raise ValueError('В каталоге нет модели по умолчанию. Укажи --model.')
+        raise ValueError('The catalog has no default model. Specify --model.')
     selected = {}
     for spec in requested:
         model, _, effort = spec.partition(':')
         if model not in catalog:
-            raise ValueError(f'{model} отсутствует в каталоге. Посмотри python bench.py models.')
+            raise ValueError(f'{model} is not in the catalog. Run python bench.py models.')
         entry = catalog[model]
         supported = [option['reasoningEffort'] for option in entry['supportedReasoningEfforts']]
         effort = effort or entry['defaultReasoningEffort']
         if effort not in supported:
-            raise ValueError(f'{model} поддерживает effort: {", ".join(supported)}.')
+            raise ValueError(f'{model} supports these reasoning efforts: {", ".join(supported)}.')
         selected[model, effort] = None
     return list(selected)
 
@@ -92,7 +92,7 @@ def prepare(db, step, seed):
     settings = db.execute('SELECT step, seed FROM settings').fetchone()
     if settings:
         if tuple(settings) != (step, seed):
-            raise ValueError(f'У прогона уже сохранены --step {settings["step"]} и --seed {settings["seed"]}.')
+            raise ValueError(f'This run already uses --step {settings["step"]} and --seed {settings["seed"]}.')
         return
     points = grid(step, seed)
     with db:
@@ -100,7 +100,7 @@ def prepare(db, step, seed):
         settings = db.execute('SELECT step, seed FROM settings').fetchone()
         if settings:
             if tuple(settings) != (step, seed):
-                raise ValueError('Параметры сетки отличаются от параметров начатого прогона.')
+                raise ValueError('The grid settings differ from those in the existing run.')
             return
         db.execute('INSERT INTO settings VALUES (1, ?, ?)', (step, seed))
         db.executemany('INSERT INTO points VALUES (?, ?, ?, ?, ?, ?)',
@@ -153,7 +153,7 @@ def collect(db, clients, pending):
                 completed += 1
                 model, effort, _, predicted, *_ = answer
                 if completed == 1 or completed % 10 == 0 or completed == len(pending):
-                    print(f'{completed}/{len(pending)} · {model}:{effort} · {predicted or "ошибка формата"}', flush=True)
+                    print(f'{completed}/{len(pending)} · {model}:{effort} · {predicted or "format error"}', flush=True)
             if failure is None:
                 active.update((pool.submit(classify, client, job), client) for client, job in zip(available, jobs))
     if failure is not None:
@@ -163,7 +163,7 @@ def collect(db, clients, pending):
 def run(args):
     total = (180 // args.step) * (360 // args.step)
     if not args.full and args.limit > total:
-        raise ValueError(f'В сетке {total} точек, уменьши --limit или шаг сетки.')
+        raise ValueError(f'The grid has {total} points. Lower --limit or use a smaller grid step.')
     with ExitStack() as resources:
         client = resources.enter_context(CodexClient(args.timeout))
         series = select_models(client.models(), args.model)
@@ -173,13 +173,13 @@ def run(args):
             lock.execute('BEGIN EXCLUSIVE')
         except sqlite3.OperationalError as error:
             if str(error) == 'database is locked':
-                raise ValueError(f'Другой процесс уже пишет в {args.out}.') from None
+                raise ValueError(f'Another process is already writing to {args.out}.') from None
             raise
         db = resources.enter_context(closing(connect(args.out / 'run.sqlite3')))
         prepare(db, args.step, args.seed)
         target = total if args.full else args.limit
         pending = pending_points(db, series, target)
-        print(f'{len(pending)} новых запросов · {target} точек на серию', flush=True)
+        print(f'{len(pending)} new requests · {target} points per series', flush=True)
         try:
             if pending:
                 clients = [client]
@@ -188,7 +188,7 @@ def run(args):
                 collect(db, clients, pending)
         finally:
             export(db, args.out)
-            print(f'Отчёт: {(args.out / "index.html").resolve()}', flush=True)
+            print(f'Report: {(args.out / "index.html").resolve()}', flush=True)
 
 
 def run_with_recovery(args):
@@ -202,7 +202,7 @@ def run_with_recovery(args):
                 raise
             delay = 5 * (2 ** timeouts)
             timeouts += 1
-            print(f'{error} Повтор через {delay} с с сохранённой позиции.', flush=True)
+            print(f'{error} Resuming from saved results in {delay} seconds.', flush=True)
             time.sleep(delay)
         except UsageLimitExceeded:
             if not args.wait_for_quota:
@@ -220,7 +220,7 @@ def run_with_recovery(args):
                 raise
             resume = max(resets) + 30
             timestamp = datetime.fromtimestamp(resume, tz=timezone.utc).isoformat(timespec='seconds')
-            print(f'Лимит Codex исчерпан. Возобновление после {timestamp}.', flush=True)
+            print(f'Codex usage limit reached. Resuming after {timestamp}.', flush=True)
             time.sleep(max(0, resume - time.time()))
 
 
@@ -235,18 +235,18 @@ def main():
             with CodexClient(60) as client:
                 for model in client.models().values():
                     efforts = ', '.join(option['reasoningEffort'] for option in model['supportedReasoningEfforts'])
-                    default = ' · модель по умолчанию' if model['isDefault'] else ''
-                    print(f"{model['model']} · {efforts} · effort по умолчанию {model['defaultReasoningEffort']}{default}")
+                    default = ' · default model' if model['isDefault'] else ''
+                    print(f"{model['model']} · {efforts} · default effort {model['defaultReasoningEffort']}{default}")
         else:
             path = args.out / 'run.sqlite3'
             if not path.is_file():
-                raise ValueError(f'Файл прогона не найден: {path}')
+                raise ValueError(f'Run database not found: {path}')
             with closing(connect(path)) as db:
                 destination = args.dest or args.out
                 db.execute('BEGIN')
                 export(db, destination)
     except KeyboardInterrupt:
-        print('Прогон остановлен. Чтобы продолжить, повтори команду.', file=sys.stderr)
+        print('Run interrupted. Repeat the command to resume.', file=sys.stderr)
         return 130
     except (CodexError, OSError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as error:
         print(error, file=sys.stderr)

@@ -1,67 +1,65 @@
-# Суша или вода?
+# LLM Land or Water Benchmark
 
-Стенд воспроизводит эксперимент [Celeste](https://x.com/celestepoasts/status/2103232383139057950). Модель получает одну пару координат и отвечает `Land` или `Water`. Из ответов строится карта мира. Эталон берётся из слоёв суши и озёр [Natural Earth 1:110m](https://www.naturalearthdata.com/downloads/110m-physical-vectors/) версии 5.1.2.
+Can a language model reconstruct a world map from coordinates alone? This benchmark reproduces the land-or-water experiment by Celeste. Each request contains one latitude–longitude pair. The model replies with `Land` or `Water`. The benchmark plots the answers and compares them against Natural Earth. [Original experiment](https://x.com/celestepoasts/status/2103232383139057950)
 
-## Результат полного прогона
+## Full run results
 
-`gpt-6.2-sol:medium` классифицировал все 16 200 точек через подписку ChatGPT. Веб-поиск, память и каталог навыков были отключены. [Полный CSV ответов](artifacts/sol-6.2-medium-clean/answers.csv) · [HTML-отчёт](artifacts/sol-6.2-medium-clean/index.html)
+`gpt-6.2-sol` at medium reasoning effort classified 16,200 points through a ChatGPT subscription. Web search, Codex memory, and skill discovery were disabled. [Answer CSV](artifacts/sol-6.2-medium-clean/answers.csv) · [HTML report](artifacts/sol-6.2-medium-clean/index.html)
 
-| Эталон | Совпало | Всего | Точность |
+| Reference class | Correct | Total | Accuracy |
 | --- | ---: | ---: | ---: |
-| Суша | 5 244 | 5 378 | 97,51% |
-| Вода | 10 722 | 10 822 | 99,08% |
-| Все точки | 15 966 | 16 200 | 98,56% |
+| Land | 5,244 | 5,378 | 97.51% |
+| Water | 10,722 | 10,822 | 99.08% |
+| All points | 15,966 | 16,200 | **98.56%** |
 
-Ответы разошлись с эталоном на 234 точках. Ошибок формата нет. Медианное время ответа через Codex составило 10,8 с при 16 параллельных запросах. Два прерывания потребовали возобновления из SQLite.
+There were 234 disagreements with the reference and no format errors. Median response time through Codex was 10.8 seconds with 16 workers. The run resumed from SQLite after two interruptions.
 
-![Эталонная карта и итоговые ответы gpt-6.2-sol medium](screenshots/sol-6.2-medium-clean.png)
+![Reference map, model predictions, and disagreements for GPT-6.2 Sol at medium reasoning effort](screenshots/sol-6.2-medium-clean.png)
 
-[Карты ответов и расхождений крупным планом](screenshots/sol-6.2-medium-maps.png)
+[Prediction and disagreement maps at full size](screenshots/sol-6.2-medium-maps.png)
 
-Первая серия запускалась с памятью и каталогом навыков Codex. Её ответы хранятся отдельно. [Скриншот первой серии](screenshots/sol-6.2-medium.png) · [Ответы первой серии на момент снимка](artifacts/sol-6.2-medium/answers.csv)
+An earlier run had Codex memory and the skill catalog enabled. Its results are available separately. [Earlier screenshot](screenshots/sol-6.2-medium.png) · [Earlier answer CSV](artifacts/sol-6.2-medium/answers.csv)
 
-[Демонстрационный скриншот сравнения Sol и Astra на сетке 10°](screenshots/demo-comparison.png)
+[Sol and Astra comparison on a 10° grid](screenshots/demo-comparison.png)
 
-## Запуск
+## Getting started
 
-Нужны Python 3.10+ и актуальный Codex CLI в `PATH`. При первом построении сетки стенд скачивает два слоя Natural Earth в `.cache/`. Python-пакеты устанавливать не нужно.
+Use Python 3.10+ and a recent Codex CLI on your `PATH`. The benchmark downloads two Natural Earth layers to `.cache/` the first time it builds a grid. It uses the Python standard library.
 
-```powershell
+```sh
 codex login status
 python bench.py models
 python bench.py run
 ```
 
-Если входа ещё нет, запусти `codex login` и выбери вход через ChatGPT. Стенд использует подписочную авторизацию локального [Codex App Server](https://learn.chatgpt.com/docs/app-server#authentication) и проверяет тип аккаунта перед запросами. Доступ к конкретной модели подтверждает успешный ответ. Запросы расходуют лимит Codex.
+If you need to sign in, run `codex login` and choose ChatGPT. The benchmark checks the account type before sending requests through the local Codex App Server. Requests count against your Codex usage limit. [Codex App Server authentication](https://learn.chatgpt.com/docs/app-server#authentication)
 
-По умолчанию стенд проверяет 12 точек сетки 30° на модели, рекомендованной в каталоге, и сохраняет результат в `results/smoke`. Чтобы сравнить модели на одной выборке, укажи `--model` несколько раз. Через `:low`, `:high` и другие значения из `models` можно выбрать reasoning effort.
+The default run tests 12 points from a 30° grid on the recommended model and writes to `results/smoke`. Repeat `--model` to compare models on the same sample. Add `:low`, `:high`, or another reasoning effort listed by `python bench.py models`.
 
-```powershell
+```sh
 python bench.py run --model gpt-6.2-sol:low --model gpt-6.2-astra:low --step 10 --limit 12 --out results/demo
 ```
 
-Каждый запрос создаёт отдельный временный чат. Стенд передаёт инструкцию и координаты. В App Server отключены веб-поиск, память Codex, каталог и поиск навыков, shell, плагины и настроенные MCP-серверы. Стенд останавливает прогон, если Codex загружает файлы инструкций, вызывает инструмент или переключает модель. Служебный контекст App Server сохраняется. Natural Earth используется локально для расчёта эталона.
+Each request starts a fresh, temporary chat and sends the classification prompt and coordinates. The benchmark disables web search, Codex memory, skill discovery and search, shell access, plugins, and configured MCP servers. It stops if Codex loads an instruction file, calls a tool, or switches models. App Server still supplies its built-in context. In one control request, disabling memory and skills reduced the input from 18,396 to 8,994 tokens. Both settings produced the same answer.
 
-В контрольном запросе `gpt-6.2-sol:medium` отключение памяти и навыков сократило вход с 18 396 до 8 994 токенов. Ответ на контрольную точку в обеих конфигурациях совпал. Время ответа отдельного запроса варьируется.
+## Full grid and reference data
 
-## Длинный прогон и отчёт
+The full grid contains 90 × 180 points at the centers of 2° × 2° cells. Latitudes range from −89° to 89° and longitudes from −179° to 179°. The grid is evenly spaced in degrees, so cells cover less area near the poles. [Reference CSV](data/land-water-2deg.csv)
 
-Полная сетка содержит 90 × 180 = 16 200 точек в центрах ячеек 2° × 2°. Широты идут от −89° до 89°, долготы от −179° до 179°. Шаг равномерный по широте и долготе. Площадь ячеек уменьшается к полюсам. [Скачать CSV с эталонными ответами](data/land-water-2deg.csv)
+To regenerate the reference, run `python bench.py reference data/land-water-2deg.csv`. The benchmark assigns `Land` to points inside a land polygon and outside lake and reservoir polygons. All other points are `Water`. The reference uses the public-domain Natural Earth 1:110m layers, version 5.1.2. Coastlines and small bodies of water depend on the reference scale. [Natural Earth data](https://www.naturalearthdata.com/downloads/110m-physical-vectors/) · [Terms of use](https://www.naturalearthdata.com/about/terms-of-use/)
 
-Чтобы пересоздать эталон, выполни `python bench.py reference data/land-water-2deg.csv`. Точка получает метку `Land`, если попадает в полигон суши и лежит за пределами полигонов озёр и водохранилищ Natural Earth. Остальные точки получают метку `Water`.
-
-Исходные слои Natural Earth находятся в общественном достоянии. [Условия использования Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)
-
-Каждая серия делает отдельный запрос на точку. Ключ `--full` включает всю сетку. Можно увеличивать `--limit` в том же каталоге. При продолжении используй те же `--step` и `--seed`.
-
-```powershell
+```sh
 python bench.py run --model gpt-6.2-sol:medium --step 2 --full --out results/sol-6.2-medium-clean --workers 16 --wait-for-quota
 ```
 
-После каждого ответа результат сохраняется в `run.sqlite3`. При тайм-ауте Codex стенд до трёх раз возобновляет прогон с пропущенных точек. Повторный запуск в том же каталоге тоже использует сохранённые ответы. Для независимого повтора выбери другой `--out`. Без `--workers` запросы выполняются последовательно. При параллельном запуске каждый запрос идёт в отдельном чате через ту же подписку. `--wait-for-quota` возобновляет прогон после исчерпания лимита, когда Codex сообщает время его сброса.
+Each model and reasoning effort combination sends one request per point. Use `--full` for the whole grid. To extend a sample, raise `--limit` in the same output directory and keep `--step` and `--seed` unchanged.
 
-- `index.html` содержит эталон, карты ответов и ошибок, точность по каждому классу, покрытие и медианное время ответа. Открывается локально в браузере.
-- `answers.csv` содержит координаты, эталон, распознанные ответы, время и версию CLI. Пустой `predicted` означает ошибку формата.
-- `run.sqlite3` также хранит исходный текст ответов.
+The benchmark saves each answer to `run.sqlite3`. It retries after a Codex timeout up to three times, starting with the missing points. Rerunning the same command also resumes the run. Use a new `--out` for an independent run. Requests are sequential by default. With `--workers`, each concurrent request still uses a separate chat under the same subscription. With `--wait-for-quota`, the run resumes after a quota reset if Codex reports the reset time.
 
-Стенд строит карты по завершении прогона или по отдельной команде `python bench.py report results/demo`. Команда читает базу без запросов к модели. Для снимка идущего прогона укажи отдельный каталог `--dest`. Для сравнения точности дождись одинакового покрытия серий. Прибрежные точки и небольшие водоёмы зависят от масштаба эталонной карты.
+## Output files
+
+- `index.html` shows the reference map, prediction and disagreement maps, accuracy by class, coverage, and median response time. Open it in a browser.
+- `answers.csv` contains the coordinates, reference label, prediction, response time, and CLI version. An empty `predicted` field indicates a format error.
+- `run.sqlite3` also stores the raw model responses.
+
+The benchmark builds the maps when the run ends. To rebuild the report from saved data without calling the model, run `python bench.py report results/demo`. Use `--dest` to snapshot a running benchmark to a separate directory. Compare accuracy at the same coverage.

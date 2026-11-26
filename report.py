@@ -6,7 +6,7 @@ from html import escape
 from statistics import median
 
 
-COLORS = {'Land': '#64c491', 'Water': '#327ab1', 'Ошибка': '#ff806c', 'Формат': '#d8b55f'}
+COLORS = {'Land': '#64c491', 'Water': '#327ab1', 'Disagreement': '#ff806c', 'Format error': '#d8b55f'}
 
 
 def map_svg(points, step, label):
@@ -30,18 +30,18 @@ def model_card(model, effort, rows, step, total):
     by_class = {label: [row for row in rows if row['expected'] == label] for label in ('Land', 'Water')}
     recalls = {label: percent(sum(row['predicted'] == label for row in subset), len(subset))
                for label, subset in by_class.items()}
-    prediction = map_svg(((r['col'], r['row'], r['predicted'] or 'Формат') for r in rows),
-                         step, 'Ответы модели по координатам')
-    errors = map_svg(((r['col'], r['row'], 'Ошибка' if r['predicted'] else 'Формат')
-                      for r in rows if r['predicted'] != r['expected']), step, 'Ошибки модели')
-    latency = f'{median(r["latency_ms"] for r in rows) / 1000:.1f} с' if n else '—'
+    prediction = map_svg(((r['col'], r['row'], r['predicted'] or 'Format error') for r in rows),
+                         step, 'Model predictions by coordinate')
+    errors = map_svg(((r['col'], r['row'], 'Disagreement' if r['predicted'] else 'Format error')
+                      for r in rows if r['predicted'] != r['expected']), step, 'Disagreements and format errors')
+    latency = f'{median(r["latency_ms"] for r in rows) / 1000:.1f} s' if n else '—'
     return f'''<section><h2>{escape(model)} <span>{escape(effort)}</span></h2>
-<dl><div><dt>Точность</dt><dd>{percent(correct, n)}</dd></div>
-<div><dt>Покрытие</dt><dd>{n:,} / {total:,}</dd></div>
-<div><dt>Суша</dt><dd>{recalls['Land']}</dd></div><div><dt>Вода</dt><dd>{recalls['Water']}</dd></div>
-<div><dt>Ошибки формата</dt><dd>{invalid}</dd></div><div><dt>Медиана</dt><dd>{latency}</dd></div></dl>
-<div class="maps"><figure>{prediction}<figcaption>Ответы модели</figcaption></figure>
-<figure>{errors}<figcaption>Ошибки классификации и формата</figcaption></figure></div></section>'''
+<dl><div><dt>Accuracy</dt><dd>{percent(correct, n)}</dd></div>
+<div><dt>Coverage</dt><dd>{n:,} / {total:,}</dd></div>
+<div><dt>Land accuracy</dt><dd>{recalls['Land']}</dd></div><div><dt>Water accuracy</dt><dd>{recalls['Water']}</dd></div>
+<div><dt>Format errors</dt><dd>{invalid}</dd></div><div><dt>Median response time</dt><dd>{latency}</dd></div></dl>
+<div class="maps"><figure>{prediction}<figcaption>Model predictions</figcaption></figure>
+<figure>{errors}<figcaption>Disagreements and format errors</figcaption></figure></div></section>'''
 
 
 def export(db, path):
@@ -56,7 +56,7 @@ def export(db, path):
     for row in rows:
         by_model[row['model'], row['effort']].append(row)
     series = db.execute('SELECT model, effort FROM series ORDER BY model, effort').fetchall()
-    reference = map_svg(truth, step, 'Эталонная карта Natural Earth')
+    reference = map_svg(truth, step, 'Natural Earth reference map')
     cards = ''.join(model_card(model, effort, by_model[model, effort], step, len(truth))
                     for model, effort in series)
     legend = ''.join(f'<li><i style="background:{color}"></i>{label}</li>' for label, color in COLORS.items())
@@ -66,8 +66,8 @@ def export(db, path):
         writer.writerow(fields)
         writer.writerows(tuple(row[name] for name in fields) for row in rows)
     (path / 'index.html').write_text(f'''<!doctype html>
-<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Суша или вода?</title><style>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Land or Water?</title><style>
 *{{box-sizing:border-box}} body{{margin:0;background:#101820;color:#edf3f4;font:16px/1.5 system-ui,sans-serif}}
 main{{max-width:1200px;margin:auto;padding:clamp(18px,4vw,56px)}} h1{{font-size:clamp(2rem,6vw,4rem);margin:0;letter-spacing:-.045em}}
 h2{{margin:0 0 14px;overflow-wrap:anywhere}} p{{margin:8px 0;color:#b6c5ce}} a{{color:#9dd9ff}}
@@ -79,11 +79,11 @@ dl{{display:flex;flex-wrap:wrap;gap:12px 26px;margin:0 0 18px}} dt, h2 span{{col
 dd{{font-size:1.3rem;margin:0;font-variant-numeric:tabular-nums}} ul{{display:flex;flex-wrap:wrap;gap:8px 18px;padding:0;list-style:none}}
 i{{display:inline-block;width:.8em;height:.8em;border-radius:2px;margin-right:.4em}}
 @media(max-width:600px){{.maps{{grid-template-columns:1fr}}}}
-</style><main><h1>Суша или вода?</h1>
-<p>Сетка {step}° · {len(truth):,} точек · веб-поиск отключён · <a href="answers.csv">Ответы CSV</a></p>
-<ul aria-label="Легенда">{legend}</ul>
-<section><h2>Эталон Natural Earth</h2><figure class="reference">{reference}</figure></section>
+</style><main><h1>Land or Water?</h1>
+<p>{step}° grid · {len(truth):,} points · web search disabled · <a href="answers.csv">Download answers (CSV)</a></p>
+<ul aria-label="Legend">{legend}</ul>
+<section><h2>Natural Earth reference</h2><figure class="reference">{reference}</figure></section>
 {cards}
-<p>Точность считается по полученным ответам. Пустые области на карте ответов ещё не проверены.
-Ошибки формата входят в расчёт точности. Каждая точка имеет одинаковый вес.</p>
+<p>Accuracy includes all completed points, with format errors counted as incorrect.
+Each point has equal weight. Blank cells on the prediction map are untested.</p>
 </main></html>''', encoding='utf-8')

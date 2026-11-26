@@ -36,7 +36,7 @@ def cli_command():
     else:
         executable = shutil.which('codex')
     if not executable:
-        raise CodexError('Codex CLI не найден в PATH.')
+        raise CodexError('Codex CLI not found on PATH.')
     return [executable]
 
 
@@ -83,17 +83,17 @@ class CodexClient:
         self.send({'method': 'initialized'})
         account = self.request('account/read', {'refreshToken': False}).get('account') or {}
         if account.get('type') != 'chatgpt':
-            raise CodexError('Нужен вход в ChatGPT. Выполни codex login и проверь codex login status.')
+            raise CodexError('ChatGPT sign-in is required. Run codex login, then check codex login status.')
         config = self.request('config/read', {'includeLayers': False})['config']
         if config.get('web_search') != 'disabled':
-            raise CodexError('Веб-поиск включён в эффективной конфигурации Codex. Прогон остановлен.')
+            raise CodexError('The effective Codex configuration must disable web search.')
         features = config.get('features', {})
         for name in ('shell_tool', 'plugins', 'apps', 'hooks', 'memories', 'skill_search'):
             if features.get(name) is not False:
-                raise CodexError(f'Codex не подтвердил отключение {name}. Прогон остановлен.')
+                raise CodexError(f'The effective Codex configuration must disable {name}.')
         for name in ('skip_host_skill_discovery', 'omit_skill_descriptions'):
             if features.get(name) is not True:
-                raise CodexError(f'Codex не подтвердил настройку {name}. Прогон остановлен.')
+                raise CodexError(f'The effective Codex configuration must enable {name}.')
         self.mcp_servers = {name: {'enabled': False} for name in config.get('mcp_servers', {})}
         return self
 
@@ -118,11 +118,11 @@ class CodexClient:
         try:
             message = self.messages.get(timeout=max(0, deadline - time.monotonic()))
         except queue.Empty:
-            raise CodexTimeout(f'{stage}: истекло время ожидания ответа Codex.') from None
+            raise CodexTimeout(f'{stage}: timed out waiting for Codex.') from None
         if message is None:
-            raise CodexError('Codex App Server закрыл соединение. Проверь версию и запуск codex app-server.')
+            raise CodexError('Codex App Server closed the connection. Check your CLI version and run codex app-server.')
         if 'method' in message and 'id' in message:
-            raise CodexError(f"Неожиданный запрос Codex: {message['method']}")
+            raise CodexError(f"Unexpected Codex request: {message['method']}")
         return message
 
     def request(self, method, params, handle=lambda _: None):
@@ -158,9 +158,9 @@ class CodexClient:
             'config': {'web_search': 'disabled', 'mcp_servers': self.mcp_servers},
         })
         if thread['model'] != model:
-            raise CodexError(f"Запрошена {model}, Codex выбрал {thread['model']}.")
+            raise CodexError(f"Requested {model}, but Codex selected {thread['model']}.")
         if thread.get('instructionSources'):
-            raise CodexError('Codex загрузил файлы инструкций. Прогон остановлен.')
+            raise CodexError('Codex loaded instruction files. The run has stopped.')
         thread_id = thread['thread']['id']
         answers = []
         completed = None
@@ -172,11 +172,11 @@ class CodexClient:
                 return
             method = message['method']
             if method == 'model/rerouted':
-                raise CodexError(f"Codex переключил модель: {params.get('toModel', params)}")
+                raise CodexError(f"Codex switched models: {params.get('toModel', params)}")
             if method in ('item/started', 'item/completed'):
                 item = params['item']
                 if item['type'] not in {'userMessage', 'agentMessage', 'reasoning'}:
-                    raise CodexError(f"В ходе ответа появилось действие Codex: {item['type']}")
+                    raise CodexError(f"Unexpected Codex action during the response: {item['type']}")
                 if method == 'item/completed' and item['type'] == 'agentMessage':
                     if item.get('phase') != 'commentary':
                         answers.append(item['text'])
