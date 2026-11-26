@@ -4,9 +4,11 @@
 
 ## Скриншоты
 
-Промежуточный снимок первой серии `gpt-6.2-sol:medium` на сетке 2°. Эта серия запускалась до отключения памяти и каталога навыков. Чистая серия проходит всю сетку заново. [Ответы первой серии на момент снимка](artifacts/sol-6.2-medium/answers.csv) · [HTML-отчёт первой серии](artifacts/sol-6.2-medium/index.html)
+Промежуточный снимок `gpt-6.2-sol:medium` на сетке 2° без веб-поиска, памяти и каталога навыков. [Ответы на момент снимка](artifacts/sol-6.2-medium-clean/answers.csv) · [HTML-отчёт](artifacts/sol-6.2-medium-clean/index.html)
 
-![Эталонная карта и промежуточные ответы gpt-6.2-sol medium](screenshots/sol-6.2-medium.png)
+![Эталонная карта и промежуточные ответы gpt-6.2-sol medium без памяти и навыков](screenshots/sol-6.2-medium-clean.png)
+
+Первая серия запускалась с памятью и каталогом навыков Codex. Её ответы хранятся отдельно. [Скриншот первой серии](screenshots/sol-6.2-medium.png) · [Ответы первой серии на момент снимка](artifacts/sol-6.2-medium/answers.csv)
 
 [Демонстрационный скриншот сравнения Sol и Astra на сетке 10°](screenshots/demo-comparison.png)
 
