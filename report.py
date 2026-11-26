@@ -45,6 +45,7 @@ def model_card(model, effort, rows, step, total):
 
 
 def export(db, path):
+    path.mkdir(parents=True, exist_ok=True)
     step = db.execute('SELECT step FROM settings').fetchone()['step']
     truth = db.execute('SELECT col, row, expected FROM points').fetchall()
     rows = db.execute('''

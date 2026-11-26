@@ -16,6 +16,10 @@ class CodexError(RuntimeError):
     pass
 
 
+class UsageLimitExceeded(CodexError):
+    pass
+
+
 def cli_command():
     if os.name == 'nt':
         npm_shim = shutil.which('codex.cmd')
@@ -176,7 +180,9 @@ class CodexClient:
             handle(self.receive(deadline))
         if completed['status'] != 'completed':
             error = completed.get('error') or {}
-            raise CodexError(error.get('message', completed['status']))
+            kind = error.get('codexErrorInfo')
+            exception = UsageLimitExceeded if kind == 'usageLimitExceeded' else CodexError
+            raise exception(error.get('message', completed['status']))
         latency_ms = round((time.monotonic() - started) * 1000)
         self.request('thread/unsubscribe', {'threadId': thread_id})
         return '\n'.join(answers), latency_ms

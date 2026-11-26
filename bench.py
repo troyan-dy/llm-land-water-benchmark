@@ -4,11 +4,13 @@ import argparse
 import sqlite3
 import subprocess
 import sys
+import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack, closing
+from datetime import datetime, timezone
 from pathlib import Path
 
-from codex_client import CodexClient, CodexError
+from codex_client import CodexClient, CodexError, UsageLimitExceeded
 from geography import STEPS, Point, grid, write_reference
 from report import export
 
@@ -51,9 +53,11 @@ def parse_args():
     sizes.add_argument('--full', action='store_true', help='проверить всю сетку')
     run.add_argument('--timeout', type=positive, default=180, help='тайм-аут запроса в секундах')
     run.add_argument('--workers', type=positive, default=1, help='сколько независимых запросов выполнять одновременно')
+    run.add_argument('--wait-for-quota', action='store_true', help='продолжить после сброса исчерпанного лимита Codex')
     run.add_argument('--out', type=Path, default=Path('results/smoke'), help='каталог прогона')
     report = commands.add_parser('report', help='пересобрать HTML и CSV из сохранённого прогона')
     report.add_argument('out', type=Path, help='каталог прогона')
+    report.add_argument('--dest', type=Path, help='отдельный каталог для снимка текущих результатов')
     return parser.parse_args()
 
 
@@ -139,7 +143,8 @@ def collect(db, clients, pending):
                 try:
                     answer = future.result()
                 except (CodexError, OSError) as error:
-                    failure = failure or error
+                    if failure is None or isinstance(failure, UsageLimitExceeded):
+                        failure = error
                     continue
                 with db:
                     db.execute('INSERT INTO answers VALUES (?, ?, ?, ?, ?, ?, ?)', answer)
@@ -184,11 +189,36 @@ def run(args):
             print(f'Отчёт: {(args.out / "index.html").resolve()}', flush=True)
 
 
+def wait_for_quota(args):
+    while True:
+        try:
+            run(args)
+            return
+        except UsageLimitExceeded:
+            if not args.wait_for_quota:
+                raise
+            with CodexClient(args.timeout) as client:
+                quota = client.request('account/rateLimits/read', {})
+            limits = quota.get('rateLimitsByLimitId') or {'codex': quota['rateLimits']}
+            chosen = {model.partition(':')[0] for model in args.model or []}
+            now = time.time()
+            resets = [window['resetsAt'] for key, limit in limits.items()
+                      if key == 'codex' or limit.get('normalModelSlug') in chosen
+                      for window in (limit.get('primary'), limit.get('secondary'))
+                      if window and window['usedPercent'] >= 100 and (window.get('resetsAt') or 0) > now]
+            if not resets:
+                raise
+            resume = max(resets) + 30
+            timestamp = datetime.fromtimestamp(resume, tz=timezone.utc).isoformat(timespec='seconds')
+            print(f'Лимит Codex исчерпан. Возобновление после {timestamp}.', flush=True)
+            time.sleep(max(0, resume - time.time()))
+
+
 def main():
     args = parse_args()
     try:
         if args.command == 'run':
-            run(args)
+            wait_for_quota(args)
         elif args.command == 'reference':
             write_reference(args.out, args.step)
         elif args.command == 'models':
@@ -202,7 +232,9 @@ def main():
             if not path.is_file():
                 raise ValueError(f'Файл прогона не найден: {path}')
             with closing(connect(path)) as db:
-                export(db, args.out)
+                destination = args.dest or args.out
+                db.execute('BEGIN')
+                export(db, destination)
     except KeyboardInterrupt:
         print('Прогон остановлен. Чтобы продолжить, повтори команду.', file=sys.stderr)
         return 130
