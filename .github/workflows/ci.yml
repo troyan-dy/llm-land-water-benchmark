@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Check Python syntax
+        run: python -m py_compile bench.py codex_client.py geography.py report.py test_bench.py
+      - name: Run unit tests
+        run: python -m unittest discover -v
+      - name: Verify reference data and HTML artifacts
+        run: |
+          python -c "
+          import csv
+          from html.parser import HTMLParser
+          from pathlib import Path
+
+          with Path('data/land-water-2deg.csv').open(encoding='utf-8-sig') as f:
+              rows = list(csv.DictReader(f))
+          assert len(rows) == 16200, f'Expected 16200 reference rows, got {len(rows)}'
+          assert all(r['expected'] in ('Land', 'Water') for r in rows)
+
+          for html_path in sorted(Path('artifacts').glob('*/index.html')):
+              text = html_path.read_text(encoding='utf-8')
+              assert text.lstrip().lower().startswith('<!doctype html>'), f'Missing doctype in {html_path}'
+              parser = HTMLParser()
+              parser.feed(text)
+              parser.close()
+          print('Data and HTML artifacts verified.')
+          "

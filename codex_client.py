@@ -98,10 +98,19 @@ class CodexClient:
         return self
 
     def stop(self):
-        self.process.terminate()
-        self.process.wait()
-        self.process.stdin.close()
-        self.process.stdout.close()
+        try:
+            if self.process.poll() is None:
+                self.process.terminate()
+                try:
+                    self.process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    self.process.kill()
+                    self.process.wait()
+        finally:
+            if self.process.stdin and not self.process.stdin.closed:
+                self.process.stdin.close()
+            if self.process.stdout and not self.process.stdout.closed:
+                self.process.stdout.close()
 
     def read_messages(self):
         try:
