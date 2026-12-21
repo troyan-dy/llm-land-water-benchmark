@@ -1,5 +1,7 @@
 # LLM Land or Water Benchmark
 
+[![CI](https://github.com/troyan-dy/llm-land-water-benchmark/actions/workflows/ci.yml/badge.svg)](https://github.com/troyan-dy/llm-land-water-benchmark/actions/workflows/ci.yml)
+
 Can a language model reconstruct a world map from coordinates alone? This benchmark reproduces the land-or-water experiment by Celeste. Each request contains one latitude–longitude pair. The model replies with `Land` or `Water`. The benchmark plots the answers and compares them against Natural Earth. [Original experiment](https://x.com/celestepoasts/status/2103232383139057950)
 
 ## Full run results
@@ -63,3 +65,11 @@ The benchmark saves each answer to `run.sqlite3`. It retries after a Codex timeo
 - `run.sqlite3` also stores the raw model responses.
 
 The benchmark builds the maps when the run ends. To rebuild the report from saved data without calling the model, run `python bench.py report results/demo`. Use `--dest` to snapshot a running benchmark to a separate directory. Compare accuracy at the same coverage.
+
+## Testing
+
+Run the unit test suite (requires only the Python standard library, no Codex login or network access):
+
+```sh
+python -m unittest discover -v
+```
